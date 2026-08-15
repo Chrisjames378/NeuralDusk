@@ -1,0 +1,6 @@
+{
+  "name": "NeuralDusk Command Center",
+  "description": "Underground Future Garage workstation featuring Ghostform dual-AI visualizer, beat sequencer, stem lab, mastering suite, and release dispatchers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
