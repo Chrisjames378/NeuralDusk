@@ -10,6 +10,7 @@ import {
   CloudDownload,
   Megaphone
 } from 'lucide-react';
+import { Analytics } from '@vercel/analytics/react';
 import { TabId, Track } from './types';
 import { audioEngine } from './audio/audioEngine';
 import { Header } from './components/Header';
@@ -292,6 +293,9 @@ export default function App() {
         onClose={() => setIsDocsModalOpen(false)}
         onShowToast={showToast}
       />
+
+      {/* Vercel Analytics */}
+      <Analytics />
     </div>
   );
 }
