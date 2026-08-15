@@ -4,6 +4,7 @@ class AudioEngine {
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private masterGain: GainNode | null = null;
+  private mediaStreamDest: MediaStreamAudioDestinationNode | null = null;
   
   // Mastering DSP chain nodes
   private subFilter: BiquadFilterNode | null = null;
@@ -39,11 +40,15 @@ class AudioEngine {
       this.ctx = new AudioCtxClass();
       
       this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 256;
-      this.analyser.smoothingTimeConstant = 0.85;
+      this.analyser.fftSize = 512;
+      this.analyser.smoothingTimeConstant = 0.8;
+      this.analyser.minDecibels = -90;
+      this.analyser.maxDecibels = -10;
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(0.85, this.ctx.currentTime);
+
+      this.mediaStreamDest = this.ctx.createMediaStreamDestination();
 
       this.setupMasteringChain();
     }
@@ -53,7 +58,7 @@ class AudioEngine {
   }
 
   private setupMasteringChain() {
-    if (!this.ctx || !this.analyser || !this.masterGain) return;
+    if (!this.ctx || !this.analyser || !this.masterGain || !this.mediaStreamDest) return;
 
     // Sub Filter (40Hz peak/shelf)
     this.subFilter = this.ctx.createBiquadFilter();
@@ -105,8 +110,8 @@ class AudioEngine {
     this.limiter.attack.value = 0.001;
     this.limiter.release.value = 0.1;
 
-    // Connect DSP Chain
-    // MasterGain -> Sub -> Low -> Mid -> High -> Air -> Waveshaper -> Compressor -> Limiter -> Analyser -> Destination
+    // Connect DSP Chain:
+    // MasterGain -> Sub -> Low -> Mid -> High -> Air -> Waveshaper -> Compressor -> Limiter -> Analyser -> Destination & MediaStreamDest
     this.masterGain
       .connect(this.subFilter)
       .connect(this.lowFilter)
@@ -116,8 +121,10 @@ class AudioEngine {
       .connect(this.waveshaper)
       .connect(this.compressor)
       .connect(this.limiter)
-      .connect(this.analyser)
-      .connect(this.ctx.destination);
+      .connect(this.analyser);
+
+    this.analyser.connect(this.ctx.destination);
+    this.analyser.connect(this.mediaStreamDest);
   }
 
   private makeDistortionCurve(amount: number): Float32Array {
@@ -173,6 +180,66 @@ class AudioEngine {
 
   public getAudioContext(): AudioContext | null {
     return this.ctx;
+  }
+
+  public getMediaStream(): MediaStream | null {
+    return this.mediaStreamDest ? this.mediaStreamDest.stream : null;
+  }
+
+  public getFrequencyData(array: Uint8Array): void {
+    if (this.analyser) {
+      this.analyser.getByteFrequencyData(array);
+    }
+  }
+
+  public getTimeDomainData(array: Uint8Array): void {
+    if (this.analyser) {
+      this.analyser.getByteTimeDomainData(array);
+    }
+  }
+
+  public getBandMetrics(): {
+    sub: number;     // 20-60 Hz (normalized 0..1)
+    bass: number;    // 60-250 Hz
+    mid: number;     // 250-2000 Hz
+    high: number;    // 2000-8000 Hz
+    air: number;     // 8000-20000 Hz
+    overall: number; // RMS average
+  } {
+    if (!this.analyser || !this.isPlaying) {
+      return { sub: 0, bass: 0, mid: 0, high: 0, air: 0, overall: 0 };
+    }
+
+    const bufferLength = this.analyser.frequencyBinCount;
+    const data = new Uint8Array(bufferLength);
+    this.analyser.getByteFrequencyData(data);
+
+    // With sampleRate ~44100Hz and fftSize 512, each bin is ~86.13Hz
+    // Bin 0: ~0-86 Hz (Sub)
+    // Bin 1-3: ~86-258 Hz (Bass)
+    // Bin 3-23: ~258-2000 Hz (Mid)
+    // Bin 23-93: ~2000-8000 Hz (High)
+    // Bin 93-255: ~8000-22050 Hz (Air)
+
+    const avgRange = (start: number, end: number) => {
+      let sum = 0;
+      let count = 0;
+      const e = Math.min(end, data.length);
+      for (let i = start; i < e; i++) {
+        sum += data[i];
+        count++;
+      }
+      return count > 0 ? (sum / count) / 255 : 0;
+    };
+
+    const sub = avgRange(0, 2);
+    const bass = avgRange(2, 6);
+    const mid = avgRange(6, 25);
+    const high = avgRange(25, 95);
+    const air = avgRange(95, 255);
+    const overall = (sub + bass + mid + high + air) / 5;
+
+    return { sub, bass, mid, high, air, overall };
   }
 
   // --- Track Playback (Synthetic or Custom) ---
